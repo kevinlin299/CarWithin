@@ -32,3 +32,9 @@ xcodebuild -project TDSCarKit.xcodeproj -scheme TDSCarKit \
   -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO \
   -derivedDataPath build/source
 ```
+
+## 构建验证与安装包
+
+`.github/workflows/ios15-build.yml` 在 `ios15.5` 分支推送时运行：生成工程、`xcodebuild archive`（无签名）、打包未签名 IPA 并作为 artifact 上传。runner 用 `macos-15-intel`；arm64 的 `macos-15` 池曾长时间排队后被取消。
+
+2026-12-03 该流程通过（run 47072949279）：`ARCHIVE SUCCEEDED`，IPA 内 `MinimumOSVersion = 15.5`，`CFBundleShortVersionString = 1.0.8`，`CFBundleVersion = 20`，约 3.8 MB。下载位置：仓库 Actions → 该次运行 → Artifacts → `CarWithin-ios15.5-unsigned-ipa`，下载后解压得到 `CarWithin-ios15.5-unsigned.ipa`，再用自己的签名侧载。
