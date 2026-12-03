@@ -334,7 +334,9 @@ final class VideoOutputServer {
             return
         }
         if let browserHLS, let resource = browserHLS.resource(at: path) {
-            sendHTTP(status: "200 OK", contentType: resource.type, body: resource.body, to: client.connection) { [weak self, weak client] in
+            // Safari wants video/mp4 for fMP4 segments; the AirPlay type is rejected under nosniff.
+            let type = resource.type == "video/iso.segment" ? "video/mp4" : resource.type
+            sendHTTP(status: "200 OK", contentType: type, body: resource.body, to: client.connection) { [weak self, weak client] in
                 guard let self, let client else { return }
                 self.close(client, reason: nil)
             }
