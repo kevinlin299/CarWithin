@@ -17,15 +17,32 @@ jobs:
       - name: Generate Xcode project
         run: python3 Tools/generate_project.py
 
-      - name: Build for iOS device (unsigned)
+      - name: Archive for iOS device (unsigned)
         run: |
           set -o pipefail
-          xcodebuild build \
+          xcodebuild archive \
             -project TDSCarKit.xcodeproj \
             -scheme TDSCarKit \
             -configuration Release \
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
+            -archivePath build/CarWithin.xcarchive \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
-            -derivedDataPath build/source
+            CODE_SIGN_IDENTITY="" \
+            | tail -80
+
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          APP="build/CarWithin.xcarchive/Products/Applications/TDSCarKit.app"
+          test -d "$APP"
+          /usr/libexec/PlistBuddy -c "Print :MinimumOSVersion" "$APP/Info.plist"
+          mkdir -p build/Payload
+          cp -R "$APP" build/Payload/
+          (cd build && zip -qry CarWithin-ios15.5-unsigned.ipa Payload)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CarWithin-ios15.5-unsigned-ipa
+          path: build/CarWithin-ios15.5-unsigned.ipa
