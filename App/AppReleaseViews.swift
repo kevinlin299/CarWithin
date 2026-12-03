@@ -282,13 +282,18 @@ struct ReleaseDetailView: View {
         }
         .navigationTitle(automatic ? CWL("版本更新") : CWL("版本详情"))
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            if close != nil {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(CWL("完成")) {
-                        if automatic { AppUpdatePolicy().snooze() }
-                        finish()
-                    }
+        .toolbar { toolbarContent }
+    }
+
+    // A `some ToolbarContent` value rather than a builder closure: with an iOS 15.5 deployment
+    // target the ViewBuilder and ToolbarContentBuilder overloads of `toolbar` are both visible.
+    @ToolbarContentBuilder
+    private var toolbarContent: some ToolbarContent {
+        if close != nil {
+            ToolbarItem(placement: .confirmationAction) {
+                Button(CWL("完成")) {
+                    if automatic { AppUpdatePolicy().snooze() }
+                    finish()
                 }
             }
         }
