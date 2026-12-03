@@ -272,6 +272,30 @@ final class NativeReceiver {
             self.listen(configuration: configuration, identity: identity, port: configuration.port, onReady: listening)
         }
     }
+    /// Connects to our own listener once it is ready. A log line from the listener proves the
+    /// socket accepts connections, which separates "port never opened" from "the phone never
+    /// dialled it" — the two causes behind an unanswered CarPlay start request.
+    private func probeLocalListener(port: UInt16) {
+        guard let endpointPort = NWEndpoint.Port(rawValue: port) else { return }
+        let probe = NWConnection(host: "127.0.0.1", port: endpointPort, using: .tcp)
+        probe.stateUpdateHandler = { [weak self] state in
+            switch state {
+            case .ready:
+                self?.log(CWL("自检：本机可以连上 RTSP 监听器 {1} 端口", [String(describing: port)]))
+                probe.cancel()
+            case .failed(let error):
+                self?.log(CWL("自检失败：本机无法连上 RTSP 端口 {1}（{2}）",
+                    [String(describing: port), String(describing: error.localizedDescription)]))
+                probe.cancel()
+            case .waiting(let error):
+                self?.log(CWL("自检：连接 RTSP 端口 {1} 仍在等待（{2}）",
+                    [String(describing: port), String(describing: error.localizedDescription)]))
+            default: break
+            }
+        }
+        probe.start(queue: queue)
+    }
+
     private func listen(configuration: ReceiverConfiguration, identity: AccessoryIdentity, port: UInt16?, onReady: ((UInt16) -> Void)?) {
         let generation = self.generation
         do {
@@ -303,6 +327,7 @@ final class NativeReceiver {
                             self.discoveryService?.stop(); self.discoveryService = service; service.publish()
                             self.onLog?(CWL("正在通过 {1} 发布 {2}", [String(describing: ReceiverConfiguration.discoveryType), String(describing: configuration.name)]))
                         }
+                        self.probeLocalListener(port: actualPort)
                         onReady?(actualPort)
                     }
                 case .failed(let error):
@@ -317,6 +342,15 @@ final class NativeReceiver {
             candidate.newConnectionHandler = { [weak self, weak candidate] connection in
                 guard let self, self.generation == generation, self.listener === candidate,
                       self.connections.count < 8 else { connection.cancel(); return }
+                // Loopback probes are the self-check below, not a head unit: report and drop them
+                // so they cannot be mistaken for a CarPlay control connection.
+                if case .hostPort(let probeHost, let probePort) = connection.endpoint,
+                   "\(probeHost)".hasPrefix("127.") {
+                    self.log(CWL("自检连接已到达 RTSP 监听器（{1}:{2}），监听正常",
+                        [String(describing: probeHost), String(describing: probePort.rawValue)]))
+                    connection.cancel()
+                    return
+                }
                 let id = UUID(); self.connections[id] = connection
                 let state = SessionState(credentials: self.airPlayIdentity)
                 self.sessions[id] = state
