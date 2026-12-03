@@ -220,7 +220,9 @@ struct ReleaseDetailView: View {
     }
 
     var body: some View {
-        ScrollView {
+        // Explicit arguments: with an iOS 15.5 target both ScrollView inits are visible, so the
+        // shorthand form resolves ambiguously.
+        ScrollView(.vertical, showsIndicators: true) {
             VStack(alignment: .leading, spacing: 22) {
                 VStack(alignment: .leading, spacing: 10) {
                     Label(status, systemImage: automatic ? "arrow.down.circle" : "info.circle")
