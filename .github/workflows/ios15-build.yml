@@ -3,7 +3,6 @@ name: iOS 15.5 build
 on:
   push:
     branches: [ios15.5]
-  pull_request:
   workflow_dispatch:
 
 jobs:
