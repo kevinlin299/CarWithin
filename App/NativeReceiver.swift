@@ -320,7 +320,10 @@ final class NativeReceiver {
                 let id = UUID(); self.connections[id] = connection
                 let state = SessionState(credentials: self.airPlayIdentity)
                 self.sessions[id] = state
-                if case .hostPort(let host, _) = connection.endpoint { state.peerAddress = "\(host)" }
+                if case .hostPort(let host, let port) = connection.endpoint {
+                    state.peerAddress = "\(host)"
+                    self.log(CWL("RTSP 监听器收到来自 {1}:{2} 的连接", [String(describing: host), String(describing: port.rawValue)]))
+                }
                 connection.stateUpdateHandler = { [weak self, weak connection] update in
                     guard let self, let connection else { return }
                     guard !self.usesKoveVideoLifecycle || (self.connections[id] === connection && self.sessions[id] === state) else { return }

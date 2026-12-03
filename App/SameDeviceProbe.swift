@@ -61,8 +61,18 @@ final class SameDeviceProbe {
         controlConnected = true
         stage(CWL("CarPlay 控制连接已建立，正在协商会话"))
     }
-    private func requestSession(_ configuration: ReceiverConfiguration) throws {
-        let wifi = try AccessoryMessages.WiFi(ssid: configuration.ssid, password: configuration.password, channel: configuration.wifiChannel)
+    /// `withWiFi` tells the phone which network to join. On the same device the phone is
+    /// already on that network, and iOS 15 rejects the switch to the SSID it is already on,
+    /// so a retry without the group is sent as well.
+    private func requestSession(_ configuration: ReceiverConfiguration, withWiFi: Bool) throws {
+        let wifi = withWiFi
+            ? try AccessoryMessages.WiFi(ssid: configuration.ssid, password: configuration.password, channel: configuration.wifiChannel)
+            : nil
+        if let wifi {
+            onLog?(CWL("启动请求携带 Wi-Fi：{1}，信道 {2}", [String(describing: wifi.ssid), String(describing: wifi.channel)]))
+        } else {
+            onLog?(CWL("启动请求不带 Wi-Fi 信息（沿用当前网络）"))
+        }
         try send(AccessoryMessages.startSession(address: configuration.address, port: configuration.port,
             deviceID: configuration.deviceID, wifi: wifi))
     }
@@ -136,13 +146,16 @@ final class SameDeviceProbe {
                 }
             }
             if controlConnected || (!expectsLocalControl && requested) { return }
-            try requestSession(configuration)
+            try requestSession(configuration, withWiFi: true)
             if !requested && expectsLocalControl {
                 let run = generation
-                for delay in [3.0, 6.0, 9.0] {
+                // Alternate with and without the Wi-Fi group: a same-device session does not
+                // need it, and some iOS versions refuse to "switch" to the current SSID.
+                for (attempt, delay) in [3.0, 6.0, 9.0].enumerated() {
+                    let withWiFi = attempt % 2 == 1
                     DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
                         guard let self, self.active, self.generation == run, !self.controlConnected else { return }
-                        do { try self.requestSession(configuration) }
+                        do { try self.requestSession(configuration, withWiFi: withWiFi) }
                         catch { self.finish(CWL("会话重试失败：{1}", [String(describing: error)])) }
                     }
                 }
