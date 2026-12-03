@@ -2,7 +2,7 @@
 
 **English** · [简体中文](README.md)
 
-[![Platform: iOS 16.0+](https://img.shields.io/badge/iOS-16.0%2B-blue)](#download-and-install) [![Status: released](https://img.shields.io/badge/status-released-brightgreen)](#quick-start) [![Release](https://img.shields.io/github/v/release/xmz28/CarWithin?label=release)](https://github.com/xmz28/CarWithin/releases/tag/v1.0.8)
+[![Platform: iOS 15.5+](https://img.shields.io/badge/iOS-15.5%2B-blue)](#download-and-install) [![Status: released](https://img.shields.io/badge/status-released-brightgreen)](#quick-start) [![Release](https://img.shields.io/github/v/release/xmz28/CarWithin?label=release)](https://github.com/xmz28/CarWithin/releases/tag/v1.0.8)
 
 CarWithin runs CarPlay on the same iPhone that generates its interface. Use CarPlay directly on your iPhone for navigation and music, or send the display to a head unit, tablet, computer, or another phone on the local network. A receiving browser can send touch input back to CarPlay.
 
@@ -14,7 +14,7 @@ CarWithin runs CarPlay on the same iPhone that generates its interface. Use CarP
 
 - [Download from GitHub Releases](https://github.com/xmz28/CarWithin/releases/tag/v1.0.8). The current version is **1.0.8 (build 20)**.
 - Download `CarWithin-1.0.8-unsigned.ipa` and sign and install it with an IPA sideloading tool using your own signing setup. Follow any iOS prompts for developer trust or Developer Mode.
-- The minimum installation target is iOS/iPadOS 16.0 on arm64; iOS 15 is not supported. Same-device CarPlay, audio, and background behavior still need testing on iOS 16.x hardware. CarWithin uses private iOS interfaces. Compatibility depends on the device, OS version, and signing setup, and OS updates can affect it.
+- The minimum installation target is iOS/iPadOS 15.5 on arm64. Lowering the target does not mean older systems are verified: same-device CarPlay, audio, and background behavior still need testing on iOS 15.5–15.x and iOS 16.x hardware. On iOS 15 the instrument QR scanner uses AVFoundation, the release viewer uses NavigationView, and Picture in Picture skips the iOS 16-only playback-state refresh. CarWithin uses private iOS interfaces. Compatibility depends on the device, OS version, and signing setup, and OS updates can affect it.
 
 ### Android
 
