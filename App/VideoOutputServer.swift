@@ -48,6 +48,8 @@ final class VideoOutputServer {
         var touching = false
         /// WebCodecs viewers get raw AVCC/HVCC samples instead of fMP4 fragments.
         var webCodecs = false
+        /// The page has no WebCodecs and no MSE (iOS 15 and some old browsers), so it pulls HLS.
+        var hlsMode = false
         var wantsAudio = false
         var usesAudioClock = false
         let secure: Bool
@@ -109,6 +111,12 @@ final class VideoOutputServer {
     private var browserAudio = false
     private var hls: CarPlayHLS?
     private var hlsKeyframeTimer: DispatchSourceTimer?
+    /// HLS served to browsers that cannot decode the WebSocket video path themselves
+    /// (iOS 15 Safari has neither WebCodecs nor MediaSource). Video only; touch and audio
+    /// keep using the WebSocket.
+    private var browserHLS: CarPlayHLS?
+    private var browserHLSKeyframeTimer: DispatchSourceTimer?
+    private var browserHLSViewers = 0
     #if DEBUG
     private var airPlayRequestDiagnostics = Set<String>()
     #endif
@@ -172,6 +180,10 @@ final class VideoOutputServer {
                               browserAudio: Bool, airPlayStreamID: UUID?, airPlayAddress: String?) {
         stopOnQueue()
         self.browserAudio = browserAudio
+        if airPlayStreamID == nil {
+            // Relative URLs: the same playlist works over HTTP and HTTPS, and from localhost.
+            browserHLS = CarPlayHLS(id: UUID(), origin: "")
+        }
         if let airPlayStreamID, let airPlayAddress {
             hls = CarPlayHLS(id: airPlayStreamID, origin: "http://\(airPlayAddress):\(port)")
             // A static CarPlay screen may stop emitting frames. Requests must not depend
@@ -321,6 +333,13 @@ final class VideoOutputServer {
             }
             return
         }
+        if let browserHLS, let resource = browserHLS.resource(at: path) {
+            sendHTTP(status: "200 OK", contentType: resource.type, body: resource.body, to: client.connection) { [weak self, weak client] in
+                guard let self, let client else { return }
+                self.close(client, reason: nil)
+            }
+            return
+        }
         switch path {
         case "/", "/index.html":
             sendHTTP(status: "200 OK", contentType: "text/html; charset=utf-8", body: BrowserReceiverPage.html, to: client.connection) { [weak self, weak client] in
@@ -418,6 +437,21 @@ final class VideoOutputServer {
         switch type {
         case "ready":
             if !client.browserReady, let id = object["viewer"] as? String { client.viewerID = UUID(uuidString: id) }
+            // iOS 15 has no WebCodecs and no MediaSource: the page pulls HLS instead and keeps
+            // this socket only for touch, control and audio.
+            if object["decoder"] as? String == "hls" {
+                client.browserReady = true
+                if !client.hlsMode {
+                    client.hlsMode = true
+                    browserHLSViewers += 1
+                    startBrowserHLSKeyframes()
+                    onLog?(CWL("{1} 使用 HLS 兼容播放", [String(describing: client.peer)]))
+                }
+                if let browserHLS {
+                    sendJSON(["type": "hls", "url": "/airplay/\(browserHLS.id.uuidString)/master.m3u8"], to: client)
+                }
+                return
+            }
             client.browserReady = true; client.waitingForIDR = true; client.streamStarted = false; client.skippingToIDR = false
             let webCodecs = object["decoder"] as? String == "webcodecs"
             if webCodecs != client.webCodecs || !client.streamStarted {
@@ -526,6 +560,10 @@ final class VideoOutputServer {
             if event == .keyframeNeeded { onKeyframeRequest?(CWL("AirPlay 分段")) }
             return
         }
+        if let browserHLS, browserHLSViewers > 0, let format {
+            let event = browserHLS.append(sample: sample, keyframe: keyframe, format: format, arrivalUs: Self.nowUs())
+            if event == .keyframeNeeded { onKeyframeRequest?(CWL("兼容播放器分段")) }
+        }
         let frame = Frame(annexB: annexB, sample: sample, keyframe: keyframe, arrivalUs: Self.nowUs())
         cache(frame)
         for client in Array(clients.values) { deliver(frame, to: client) }
@@ -602,6 +640,9 @@ final class VideoOutputServer {
                 send(header + annexB, to: client)
             } else { send(annexB, to: client) }
         case .webSocket:
+            // HLS viewers get their video from the playlist; streaming it here as well would
+            // double the bandwidth for nothing.
+            guard !client.hlsMode else { return }
             guard client.browserReady, let format, let decoderRecord else { return }
             if client.waitingForIDR {
                 guard keyframe else { return }
@@ -724,6 +765,7 @@ final class VideoOutputServer {
 
     private func remove(_ client: Client, reason: String?) {
         guard clients.removeValue(forKey: client.id) != nil else { return }
+        if client.hlsMode { client.hlsMode = false; browserHLSViewers = max(0, browserHLSViewers - 1) }
         if client.mode == .webSocket { updatePrimaryDisplay() }
         if client.touching { onTouches?(client.id.uuidString, []); client.touching = false }
         if let reason { report(reason) }
@@ -741,6 +783,8 @@ final class VideoOutputServer {
 
     private func stopOnQueue() {
         hlsKeyframeTimer?.cancel(); hlsKeyframeTimer = nil
+        browserHLSKeyframeTimer?.cancel(); browserHLSKeyframeTimer = nil
+        browserHLS = nil; browserHLSViewers = 0
         generation = UUID(); listener?.cancel(); listener = nil
         secureListener?.cancel(); secureListener = nil; securePort = nil
         httpsRoot = nil; hls = nil; browserAudio = false
@@ -754,6 +798,19 @@ final class VideoOutputServer {
         clients.removeAll()
         primaryBrowser = nil; returningViewer = nil; nextBrowserOrder = 0
         parameters = VideoParameterSets(codec: .h264); format = nil; decoderRecord = nil; gop.removeAll(); gopBytes = 0
+    }
+
+    /// CarPlay only emits a keyframe on demand, and HLS can only cut a segment there.
+    /// One request per second keeps the live playlist moving while an HLS viewer is attached.
+    private func startBrowserHLSKeyframes() {
+        guard browserHLSKeyframeTimer == nil else { return }
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + 1, repeating: 1)
+        timer.setEventHandler { [weak self] in
+            guard let self, self.browserHLS != nil, self.browserHLSViewers > 0 else { return }
+            self.onKeyframeRequest?(CWL("兼容播放器分段"))
+        }
+        timer.resume(); browserHLSKeyframeTimer = timer
     }
 
     private func report(_ message: String) {

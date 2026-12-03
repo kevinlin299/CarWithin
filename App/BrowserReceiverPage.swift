@@ -91,6 +91,11 @@ const canWebCodecs=window.isSecureContext&&typeof VideoDecoder==='function'&&typ
 // ?mse=1 forces the compatibility decoder (troubleshooting).
 // Automatic mode remembers, for this browser session, that WebCodecs kept hitching here.
 let useWebCodecs=canWebCodecs&&!/[?&]mse=1/.test(location.search)&&preference('sessionStorage','carwithin.mse')!=='1';
+// iOS 15 Safari has no WebCodecs (16.4+) and no MediaSource, but it plays HLS natively.
+// Such pages pull the video from the server's HLS playlist and keep the socket for touch,
+// control and audio only.
+const wantHLS=!useWebCodecs&&!canMSE;
+let hlsAttached=false;
 // Performance modes (set on the iPhone): how long a frame may wait for the decoder before the page
 // skips to the next keyframe, and how far MSE may lag before it speeds up or jumps.
 const PERF={
@@ -275,6 +280,11 @@ setInterval(drainAudio,20);
 // ---------- connection ----------
 function teardown(){
  clearTimeout(firstFrameTimer);
+ if(hlsAttached){
+  hlsAttached=false;
+  video.onplaying=null;video.onerror=null;
+  try{video.removeAttribute('src');video.load()}catch(e){}
+ }
  if(ws){ws.onopen=ws.onmessage=ws.onclose=ws.onerror=null;try{ws.close()}catch(e){}ws=null}
  fmt=null;shown=false;receiverReady=false;clockOffset=null;bestRtt=Infinity;
  audioOffered=false;clearAudio();audioStateChanged();
@@ -289,11 +299,33 @@ function restart(reason,notify=true){
  setStatus(`${reason}，${(delay/1000).toFixed(1)} 秒后重连…`,'bad');
  retryTimer=setTimeout(()=>{retryTimer=0;boot()},delay);
 }
+// Native HLS playback: no decoder work in the page, but ~3–6 s behind live.
+function attachHLS(url){
+ if(hlsAttached&&video.getAttribute('src')===url)return;
+ hlsAttached=true;
+ view.hidden=true;video.hidden=false;
+ setStatus('已连接，正在准备画面（兼容播放器，约需数秒）');
+ let tries=0;
+ const start=()=>{
+  if(!hlsAttached)return;
+  try{video.src=url+(url.indexOf('?')<0?'?':'&')+'t='+Date.now()}catch(e){}
+  video.play().catch(e=>{if(e.name==='NotAllowedError'&&hlsAttached)startPlayback.hidden=false});
+ };
+ video.onplaying=()=>{startPlayback.hidden=true;firstFrame();ensureAudioPlayback()};
+ // The playlist only exists once a few segments are buffered, so early 404s are expected.
+ video.onerror=()=>{
+  if(!hlsAttached||shown)return;
+  if(tries++>=20){restart('兼容播放器无法开始播放',false);return}
+  setTimeout(start,1500);
+ };
+ start();
+ setTimeout(()=>{if(hlsAttached&&video.paused&&!shown)startPlayback.hidden=false},4000);
+}
 function boot(){
  video.hidden=useWebCodecs;view.hidden=!useWebCodecs;
  window.carWithinPlayerBooted=true;
  if(typeof WebSocket!=='function'){setStatus('此浏览器缺少 WebSocket。请更新车机浏览器或 Android System WebView。','bad');return}
- if(!useWebCodecs&&!canMSE){setStatus('此浏览器缺少兼容播放器（MediaSource）。请更新浏览器，或在支持 WebCodecs 的浏览器中使用 HTTPS。','bad');return}
+ if(wantHLS){connect();return}
  connect();
 }
 // Keep the same identity across socket reconnects, with a separate identity for each page.
@@ -308,6 +340,7 @@ function connect(){
  ws=new WebSocket(`${location.protocol==='https:'?'wss':'ws'}://${location.host}/stream`);ws.binaryType='arraybuffer';
  ws.onopen=()=>{
   ping();
+  if(wantHLS){receiverReady=true;send({type:'ready',decoder:'hls',viewer:viewerID,audioClock:!!AudioContextClass});requestAudio();return}
   const ready=()=>{
    receiverReady=true;setStatus('已连接，正在等待画面');
    send({type:'ready',decoder:useWebCodecs?'webcodecs':'mse',viewer:viewerID,audioClock:!!AudioContextClass});sendDisplay();requestAudio()
@@ -315,7 +348,7 @@ function connect(){
   if(useWebCodecs){ready();return}
   setStatus('已连接，正在启动播放器…');bootMSE(ready)
  };
- ws.onmessage=e=>{if(typeof e.data==='string')onText(JSON.parse(e.data));else{const u=new Uint8Array(e.data);if(u[0]===3){onAudioPacket(u);return}received++;useWebCodecs?onPacketWC(u):onBinaryMSE(u)}};
+ ws.onmessage=e=>{if(typeof e.data==='string')onText(JSON.parse(e.data));else{const u=new Uint8Array(e.data);if(u[0]===3){onAudioPacket(u);return}received++;if(hlsAttached)return;useWebCodecs?onPacketWC(u):onBinaryMSE(u)}};
  ws.onclose=()=>restart('连接已断开',false);ws.onerror=()=>{};
 }
 function onText(m){
@@ -332,6 +365,7 @@ function onText(m){
   if(rtt<=bestRtt*1.5||performance.now()-bestAt>30000){clockOffset=m.s-(m.t0+t3)/2;bestRtt=Math.min(rtt,bestRtt);bestAt=performance.now()}
   return}
  if(m.type==='status'){if(!shown)setStatus(m.text);return}
+ if(m.type==='hls'){attachHLS(m.url);return}
  if(m.type!=='format')return;
  if(m.page!==PAGE_VERSION){location.reload();return}
  fmt=m;
@@ -341,7 +375,9 @@ function ping(){if(ws&&ws.readyState===1)send({type:'ping',t0:nowUs()})}
 setInterval(ping,1000);
 function firstFrame(){
  if(shown)return;shown=true;attempt=0;hold.hidden=true;clearTimeout(firstFrameTimer);
- if(fmt)setStatus(`CarPlay ${fmt.width}×${fmt.height} · ${fmt.fps} · ${fmt.name} · ${connectionProtocol}`,'ok');wake();
+ if(fmt)setStatus(`CarPlay ${fmt.width}×${fmt.height} · ${fmt.fps} · ${fmt.name} · ${connectionProtocol}`,'ok');
+ else if(hlsAttached)setStatus(`CarPlay 兼容播放 · ${connectionProtocol}`,'ok');
+ wake();
  if(useWebCodecs)ensureAudioPlayback();
 }
 function tryMSE(m,reason){
