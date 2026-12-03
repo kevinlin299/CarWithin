@@ -7,7 +7,8 @@ on:
 
 jobs:
   build:
-    runs-on: macos-15
+    # macos-14 is the Intel image; the arm64 macos-15 pool kept the job queued without a runner.
+    runs-on: macos-14
     steps:
       - uses: actions/checkout@v4
 
