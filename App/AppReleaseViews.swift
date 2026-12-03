@@ -295,11 +295,9 @@ struct ReleaseDetailView: View {
         .toolbar { toolbarContent }
     }
 
-    // A `some ToolbarContent` value rather than a builder closure: with an iOS 15.5 deployment
-    // target the ViewBuilder and ToolbarContentBuilder overloads of `toolbar` are both visible.
-    // A concrete ToolbarContent value rather than a builder closure: with an iOS 15.5 deployment
-    // target the ViewBuilder and ToolbarContentBuilder overloads of `toolbar` are both visible.
-    // The condition lives inside ToolbarItem's ViewBuilder, which iOS 15 supports.
+    // A concrete ToolbarContent value rather than an inline builder closure: with an iOS 15.5
+    // deployment target the ViewBuilder and ToolbarContentBuilder overloads of `toolbar` are both
+    // visible. The condition lives inside ToolbarItem's ViewBuilder, which iOS 15 supports.
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
         ToolbarItem(placement: .confirmationAction) {
