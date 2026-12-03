@@ -297,12 +297,17 @@ struct ReleaseDetailView: View {
 
     // A `some ToolbarContent` value rather than a builder closure: with an iOS 15.5 deployment
     // target the ViewBuilder and ToolbarContentBuilder overloads of `toolbar` are both visible.
+    // A concrete ToolbarContent value rather than a builder closure: with an iOS 15.5 deployment
+    // target the ViewBuilder and ToolbarContentBuilder overloads of `toolbar` are both visible.
+    // The condition lives inside ToolbarItem's ViewBuilder, which iOS 15 supports.
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
-        if close != nil {
-            CloseToolbarItem {
-                if automatic { AppUpdatePolicy().snooze() }
-                finish()
+        ToolbarItem(placement: .confirmationAction) {
+            if close != nil {
+                Button(CWL("完成")) {
+                    if automatic { AppUpdatePolicy().snooze() }
+                    finish()
+                }
             }
         }
     }
