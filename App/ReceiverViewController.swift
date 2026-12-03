@@ -4,6 +4,7 @@ import Combine
 import AVKit
 #if !targetEnvironment(macCatalyst)
 import VisionKit
+import AVFoundation
 #endif
 import Network
 import NetworkExtension
@@ -2656,7 +2657,7 @@ extension ReceiverViewController {
         guard offersInstrumentQRImport else { return [] }
         var rows: [SettingsRow] = []
         #if !targetEnvironment(macCatalyst)
-        if DataScannerViewController.isSupported {
+        if instrumentQRScannerSupported {
             rows.append(.action(CWL("扫码仪表二维码（实验）"), icon: ("qrcode.viewfinder", .systemBlue)) { [unowned self] in
                 self.scanInstrumentQR()
             })
@@ -2669,6 +2670,17 @@ extension ReceiverViewController {
     }
 
     #if !targetEnvironment(macCatalyst)
+    /// VisionKit's DataScanner needs iOS 16; iOS 15.5 falls back to AVFoundation.
+    private var instrumentQRScannerSupported: Bool {
+        if #available(iOS 16.0, *) { return DataScannerViewController.isSupported }
+        return AVCaptureDevice.default(for: .video) != nil
+    }
+
+    private var instrumentQRScannerAvailable: Bool {
+        if #available(iOS 16.0, *) { return DataScannerViewController.isAvailable }
+        return AVCaptureDevice.default(for: .video) != nil
+    }
+
     private func scanInstrumentQR() {
         guard offersInstrumentQRImport else { return }
         let output = outputMode
@@ -2677,15 +2689,23 @@ extension ReceiverViewController {
             let granted = await AVCaptureDevice.requestAccess(for: .video)
             guard let self, let presenter, self.offersInstrumentQRImport, self.outputMode == output,
                   presenter.viewIfLoaded?.window != nil, presenter.presentedViewController == nil else { return }
-            guard granted, DataScannerViewController.isAvailable else {
+            guard granted, self.instrumentQRScannerAvailable else {
                 self.alert(CWL("相机不可用"), CWL("可在系统设置允许 CarWithin 使用相机，或粘贴二维码原文。"))
                 return
             }
-            let scanner = InstrumentQRScannerViewController(onRead: { [weak self] qr in
-                self?.applyInstrumentQR(qr, for: output)
-            }, onUnavailable: { [weak self] in
+            let onUnavailable = { [weak self] in
                 self?.alert(CWL("相机不可用"), CWL("可在系统设置允许 CarWithin 使用相机，或粘贴二维码原文。"))
-            })
+            }
+            let scanner: UIViewController
+            if #available(iOS 16.0, *) {
+                scanner = InstrumentQRScannerViewController(onRead: { [weak self] qr in
+                    self?.applyInstrumentQR(qr, for: output)
+                }, onUnavailable: onUnavailable)
+            } else {
+                scanner = LegacyInstrumentQRScannerViewController(onRead: { [weak self] qr in
+                    self?.applyInstrumentQR(qr, for: output)
+                }, onUnavailable: onUnavailable)
+            }
             let navigation = UINavigationController(rootViewController: scanner)
             navigation.modalPresentationStyle = .fullScreen
             presenter.present(navigation, animated: true)
@@ -4117,6 +4137,7 @@ extension ReceiverViewController: PHPickerViewControllerDelegate {
 }
 
 #if !targetEnvironment(macCatalyst)
+@available(iOS 16.0, *)
 private final class InstrumentQRScannerViewController: UIViewController, DataScannerViewControllerDelegate {
     private let scanner = DataScannerViewController(recognizedDataTypes: [.barcode(symbologies: [.qr])],
                                                     isGuidanceEnabled: true)
@@ -4181,6 +4202,99 @@ private final class InstrumentQRScannerViewController: UIViewController, DataSca
         guard !finished else { return }
         finished = true
         scanner.stopScanning()
+        dismiss(animated: true, completion: completion)
+    }
+}
+
+/// iOS 15.5 fallback for the instrument QR scanner; VisionKit's DataScanner starts at iOS 16.
+private final class LegacyInstrumentQRScannerViewController: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
+    private let session = AVCaptureSession()
+    private let onRead: (EasyConnInstrumentQR) -> Void
+    private let onUnavailable: () -> Void
+    private var finished = false
+    private var configured = false
+    private var usable = false
+
+    init(onRead: @escaping (EasyConnInstrumentQR) -> Void, onUnavailable: @escaping () -> Void) {
+        self.onRead = onRead
+        self.onUnavailable = onUnavailable
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { return nil }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = CWL("扫码仪表二维码（实验）")
+        navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .cancel, target: self, action: #selector(cancel))
+        let preview = AVCaptureVideoPreviewLayer(session: session)
+        preview.videoGravity = .resizeAspectFill
+        preview.frame = view.bounds
+        preview.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
+        view.layer.addSublayer(preview)
+        configureSession()
+    }
+
+    private func configureSession() {
+        guard !configured else { return }
+        configured = true
+        guard let device = AVCaptureDevice.default(for: .video),
+              let input = try? AVCaptureDeviceInput(device: device) else { return }
+        session.beginConfiguration()
+        defer { session.commitConfiguration() }
+        guard session.canAddInput(input) else { return }
+        session.addInput(input)
+        let output = AVCaptureMetadataOutput()
+        guard session.canAddOutput(output) else { return }
+        session.addOutput(output)
+        guard output.availableMetadataObjectTypes.contains(.qr) else { return }
+        output.setMetadataObjectsDelegate(self, queue: .main)
+        output.metadataObjectTypes = [.qr]
+        usable = true
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        guard !finished else { return }
+        guard usable else { finish(onUnavailable); return }
+        let session = self.session
+        DispatchQueue.global(qos: .userInitiated).async {
+            session.startRunning()
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.finished, !session.isRunning else { return }
+                self.finish(self.onUnavailable)
+            }
+        }
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        if session.isRunning {
+            DispatchQueue.global(qos: .userInitiated).async { [session] in session.stopRunning() }
+        }
+        super.viewWillDisappear(animated)
+    }
+
+    func metadataOutput(_ output: AVCaptureMetadataOutput, didOutput metadataObjects: [AVMetadataObject],
+                        from connection: AVCaptureConnection) {
+        guard !finished else { return }
+        for object in metadataObjects {
+            guard let readable = object as? AVMetadataMachineReadableCodeObject,
+                  readable.type == .qr, let text = readable.stringValue,
+                  let qr = EasyConnInstrumentQR(text: text) else { continue }
+            let onRead = onRead
+            finish { onRead(qr) }
+            return
+        }
+    }
+
+    @objc private func cancel() { finish() }
+
+    private func finish(_ completion: (() -> Void)? = nil) {
+        guard !finished else { return }
+        finished = true
+        if session.isRunning {
+            DispatchQueue.global(qos: .userInitiated).async { [session] in session.stopRunning() }
+        }
         dismiss(animated: true, completion: completion)
     }
 }
