@@ -2693,7 +2693,7 @@ extension ReceiverViewController {
                 self.alert(CWL("相机不可用"), CWL("可在系统设置允许 CarWithin 使用相机，或粘贴二维码原文。"))
                 return
             }
-            let onUnavailable = { [weak self] in
+            let onUnavailable: () -> Void = { [weak self] in
                 self?.alert(CWL("相机不可用"), CWL("可在系统设置允许 CarWithin 使用相机，或粘贴二维码原文。"))
             }
             let scanner: UIViewController
@@ -4227,12 +4227,21 @@ private final class LegacyInstrumentQRScannerViewController: UIViewController, A
         super.viewDidLoad()
         title = CWL("扫码仪表二维码（实验）")
         navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .cancel, target: self, action: #selector(cancel))
-        let preview = AVCaptureVideoPreviewLayer(session: session)
-        preview.videoGravity = .resizeAspectFill
-        preview.frame = view.bounds
-        preview.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
-        view.layer.addSublayer(preview)
+        previewLayer = AVCaptureVideoPreviewLayer(session: session)
+        previewLayer?.videoGravity = .resizeAspectFill
+        previewLayer?.frame = view.bounds
+        if let previewLayer { view.layer.addSublayer(previewLayer) }
         configureSession()
+    }
+
+    private var previewLayer: AVCaptureVideoPreviewLayer?
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        previewLayer?.frame = view.bounds
+        CATransaction.commit()
     }
 
     private func configureSession() {
