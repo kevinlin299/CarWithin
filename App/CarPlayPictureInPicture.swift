@@ -50,7 +50,7 @@ final class CarPlayPictureInPicture: NSObject {
     @objc private func sourceReadinessChanged() {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            self.controller?.invalidatePlaybackState()
+            if #available(iOS 16.0, *) { self.controller?.invalidatePlaybackState() }
             self.sourceMayBeReady()
         }
     }
@@ -59,7 +59,7 @@ final class CarPlayPictureInPicture: NSObject {
     /// playable time range; without this a PiP window can stay on a loading indicator.
     func contentDidChange() {
         guard let controller, controller.isPictureInPictureActive else { return }
-        controller.invalidatePlaybackState()
+        if #available(iOS 16.0, *) { controller.invalidatePlaybackState() }
     }
 
     private func makeController() -> AVPictureInPictureController? {
@@ -76,7 +76,7 @@ final class CarPlayPictureInPicture: NSObject {
         possibleObservation = controller.observe(\.isPictureInPicturePossible, options: [.new]) { [weak self] _, _ in
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
-                self.controller?.invalidatePlaybackState()
+                if #available(iOS 16.0, *) { self.controller?.invalidatePlaybackState() }
                 self.sourceMayBeReady()
             }
         }

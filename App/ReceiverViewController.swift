@@ -1493,9 +1493,14 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         navigationController?.setNavigationBarHidden(true, animated: false)
         setNeedsStatusBarAppearanceUpdate(); setNeedsUpdateOfHomeIndicatorAutoHidden()
         if UIDevice.current.userInterfaceIdiom == .pad {
-            setNeedsUpdateOfSupportedInterfaceOrientations()
-            view.window?.windowScene?.requestGeometryUpdate(.iOS(interfaceOrientations: supportedInterfaceOrientations)) { [weak self] _ in
-                self?.log(CWL("请把 iPad 旋转到所选方向以获得全屏画面"))
+            if #available(iOS 16.0, *) {
+                setNeedsUpdateOfSupportedInterfaceOrientations()
+                view.window?.windowScene?.requestGeometryUpdate(.iOS(interfaceOrientations: supportedInterfaceOrientations)) { [weak self] _ in
+                    self?.log(CWL("请把 iPad 旋转到所选方向以获得全屏画面"))
+                }
+            } else {
+                UIViewController.attemptRotationToDeviceOrientation()
+                log(CWL("请把 iPad 旋转到所选方向以获得全屏画面"))
             }
         }
     }
@@ -1561,7 +1566,11 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             fullscreenContainer = nil
             restoreInlineVideoSurface()
             navigationController?.setNavigationBarHidden(false, animated: false)
-            setNeedsUpdateOfSupportedInterfaceOrientations()
+            if #available(iOS 16.0, *) {
+                setNeedsUpdateOfSupportedInterfaceOrientations()
+            } else {
+                UIViewController.attemptRotationToDeviceOrientation()
+            }
             setNeedsStatusBarAppearanceUpdate()
             setNeedsUpdateOfHomeIndicatorAutoHidden()
             view.layoutIfNeeded()
@@ -2981,13 +2990,13 @@ extension ReceiverViewController {
         let history = ReleaseHistoryView(installed: installedAppVersion, canDownload: { [weak self] in
             self?.running == false && UIApplication.shared.applicationState == .active
         })
-        let controller = UIHostingController(rootView: NavigationStack {
+        let controller = UIHostingController(rootView: NavigationView {
             history.toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(CWL("完成")) { [weak self] in self?.updateSheet?.dismiss(animated: true) }
                 }
             }
-        })
+        }.navigationViewStyle(.stack))
         presentReleaseController(controller, automatic: false)
     }
 
@@ -2999,7 +3008,7 @@ extension ReceiverViewController {
             }, automatic: automatic, close: { [weak self] in
                 self?.updateSheet?.dismiss(animated: true)
             })
-        presentReleaseController(UIHostingController(rootView: NavigationStack { details }), automatic: automatic)
+        presentReleaseController(UIHostingController(rootView: NavigationView { details }.navigationViewStyle(.stack)), automatic: automatic)
     }
 
     private func presentReleaseController(_ controller: UIViewController, automatic: Bool) {
