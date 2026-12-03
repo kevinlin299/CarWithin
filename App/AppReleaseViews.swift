@@ -112,6 +112,18 @@ final class ReleaseDownload: NSObject, ObservableObject, URLSessionDownloadDeleg
     }
 }
 
+/// Shared "完成" bar button. Passing a ToolbarContent value (rather than a builder closure)
+/// keeps `.toolbar` unambiguous when the deployment target allows both overloads.
+struct CloseToolbarItem: ToolbarContent {
+    let action: () -> Void
+
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .confirmationAction) {
+            Button(CWL("完成")) { action() }
+        }
+    }
+}
+
 struct ReleaseHistoryView: View {
     let installed: String
     let canDownload: () -> Bool
@@ -288,11 +300,9 @@ struct ReleaseDetailView: View {
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
         if close != nil {
-            ToolbarItem(placement: .confirmationAction) {
-                Button(CWL("完成")) {
-                    if automatic { AppUpdatePolicy().snooze() }
-                    finish()
-                }
+            CloseToolbarItem {
+                if automatic { AppUpdatePolicy().snooze() }
+                finish()
             }
         }
     }

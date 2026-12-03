@@ -3010,12 +3010,9 @@ extension ReceiverViewController {
         let history = ReleaseHistoryView(installed: installedAppVersion, canDownload: { [weak self] in
             self?.running == false && UIApplication.shared.applicationState == .active
         })
+        let done = CloseToolbarItem(action: { [weak self] in self?.updateSheet?.dismiss(animated: true) })
         let controller = UIHostingController(rootView: NavigationView {
-            history.toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(CWL("完成")) { [weak self] in self?.updateSheet?.dismiss(animated: true) }
-                }
-            }
+            history.toolbar { done }
         }.navigationViewStyle(.stack))
         presentReleaseController(controller, automatic: false)
     }
